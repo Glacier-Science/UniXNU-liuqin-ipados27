@@ -1,6 +1,6 @@
 # UniXNU-liuqin (Xiaomi Pad 6 Pro / 小米平板 6 Pro)
 
-[English](#english) | [简体中文](#简体中文)
+[English](#english) | [简体中文](#简体中文) | [新手从零开始教程 / Step-by-Step Guide (`GUIDE.md`)](GUIDE.md)
 
 ---
 
@@ -8,7 +8,7 @@
 
 **UniXNU Format 2** device repository for **Xiaomi Pad 6 Pro** (`liuqin`, Qualcomm SM8475 / Snapdragon 8+ Gen 1, **8GB + 256GB** default SKU, adaptable to **12GB** RAM and **128GB / 512GB** storage) running **standalone iPadOS 27.0.1 (`24A446`, `arm64e`, `xnu-12377.121.6`)**.
 
-For full hardware inputs and technical records, see [porting.toml](porting.toml) and [reports/build73-daily-driver.md](reports/build73-daily-driver.md).
+For a full step-by-step installation guide (including hard rules for AI assistants), see [GUIDE.md](GUIDE.md). For full hardware inputs and technical records, see [porting.toml](porting.toml) and [reports/build73-daily-driver.md](reports/build73-daily-driver.md).
 
 ### Hardware Status (`ipados-27.0.1-24A446`)
 
@@ -37,22 +37,22 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
 ### RAM / Storage SKU Adaptation & Troubleshooting (12GB / 128GB / 512GB)
 
 - **12GB + 256GB units**: You can boot this repo's default **8GB + 256GB `boot.img`** directly in RAM first (it will simply use the 8GB memory map initially) to confirm your device boots cleanly. To enable the full **12GB** memory map, run `git revert 88c8612` so all three coupled files (`board.toml`, `dts/liuqin.dts`, and `MemoryMapLib.c`) revert together — **do not manually edit only one of them**, or XNU will reboot right after the DarwinBoot green bar. If `board.toml` reports a merge conflict during revert, simply change `owned_memory_size` from `"0x100000000"` back to `"0x180000000"` and keep all other newer lines unchanged.
-- **128GB / 512GB storage**: Adjust `[userdata]` (`last_lba`) and `data_gib` in `board.toml` to match your partition geometry. Keep `kernel_args` under the 1020-byte UEFI limit and keep `ir3-debug=noaliastex` and `gpu-prime=0`.
-- **Merging split `userdata` artifacts (`aa` + `ab`)**: Always concatenate in binary mode before flashing:
-  - Windows CMD: `copy /b liuqin-userdata-aa+liuqin-userdata-ab userdata.img`
-  - macOS / Linux: `cat liuqin-userdata-aa liuqin-userdata-ab > userdata.img`
-  - Then flash with `fastboot flash userdata userdata.img`.
+- **128GB / 512GB storage**: Dynamically look up `/dev/block/by-name/userdata` (see [GUIDE.md](GUIDE.md)) and adjust `[userdata]` (`last_lba`) and `data_gib` in `board.toml` to match your partition geometry. Keep `kernel_args` under the 1020-byte UEFI limit and keep `ir3-debug=noaliastex` and `gpu-prime=0`.
+- **Merging split `userdata` artifacts (`aa` + `ab`)**: Download both `liuqin-userdata-aa` and `liuqin-userdata-ab` (artifacts expire in 3 days) and unzip both into the **same empty folder**. Verify all `chunk-*` files against `SHA256SUMS.txt`, then concatenate **only `chunk-*` in numerical order** (do **not** include `userdata-root.json` or `SHA256SUMS.txt`):
+  - Windows CMD: check `dir /b chunk-*`, then run `copy /b chunk-00+chunk-01+... userdata.img` (include all chunks in order; do not run `copy /b` directly in PowerShell)
+  - macOS / Linux: `cat chunk-* > userdata.img`
+  - Confirm `userdata.img` byte size equals the sum of all `chunk-*` sizes, then flash using the latest **64-bit** Android Platform-Tools: `fastboot flash userdata userdata.img`.
 
 ### Building & Safe Testing
 
-1. **Always test non-destructively in RAM first** (never overwrites any partition; rebooting returns to HyperOS; if a test build drops into Recovery, do **not** tap Wipe Data — simply reboot to Fastboot):
+1. **Always test non-destructively in RAM first** (does not overwrite `boot_a`; if a test build drops into Recovery, do **not** tap Wipe Data — hold Power + VolDown to return to Fastboot):
    ```bash
    fastboot --set-active=a
    fastboot boot boot.img
    ```
-2. **Initialize persistent APFS Data once**: pass `data-reset=1` on the first boot, then boot normally with `data-persist=2`. **Never pass `data-reset=1` again once you have data**, as it wipes the entire APFS Data volume.
-3. **Do not boot stock HyperOS after flashing iPadOS `userdata`**: booting Android/HyperOS overwrites the `userdata` partition header and corrupts the iPadOS Data volume. If you need temporary diagnostics or fast charging, RAM-boot a recovery image (e.g. OrangeFox) instead.
-4. **Standalone installation (optional)**: back up stock `boot_a` first and verify its SHA-256 before flashing `fastboot flash boot_a boot.img`.
+2. **Persistent APFS Data (`data-persist=2`)**: Default CI builds already include a pre-initialized 200 GiB Data seed bound to `CONFIG_XNU_OWNER_DATA_VOLUME_UUID`, so **fresh installs do NOT need `data-reset=1`**. Only build a one-time RAM-only `data-reset=1` image if you explicitly want to wipe and re-initialize an existing Data volume (never flash it to `boot_a`). Keep `boot.img` and `userdata` from the same commit on first install.
+3. **Do not boot stock HyperOS after flashing iPadOS `userdata`**: Until `boot_a` is flashed with iPadOS `boot.img`, **any crash reboot, manual reboot, or dead-battery auto-boot will boot HyperOS from `boot_a`**, overwriting the `userdata` header (`SHNGROOT`) and corrupting the iPadOS Data volume. Always hold VolDown on every reboot to catch Fastboot, or RAM-boot a recovery image (e.g. OrangeFox) for temporary charging/diagnostics.
+4. **Standalone installation (recommended once Step 1 passes)**: Record your exact HyperOS version, back up stock `boot_a` and verify its SHA-256, then flash `fastboot flash boot_a boot.img` so normal reboots never fall back into HyperOS.
 
 ### Developer Debugging Options (Opt-in)
 
@@ -64,6 +64,8 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
 ## 简体中文
 
 **小米平板 6 Pro**（`liuqin`，骁龙 8+ Gen 1 / SM8475，本仓库默认适配 **8GB + 256GB**，可按需适配 **12GB** 内存及 **128GB / 512GB** 存储）的 **UniXNU Format 2** 设备仓库，运行独立 **iPadOS 27.0.1 (`24A446`, `arm64e`, `xnu-12377.121.6`)**。
+
+> 📖 **完整从零开始刷机教程与 AI 助手防翻车规则，请先阅读：[GUIDE.md](GUIDE.md)**。
 
 ### 硬件与功能状态（真机实测）
 
@@ -92,22 +94,22 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
 ### 12GB / 其他内存与容量适配及防踩坑
 
 - **12+256 机型**：可以直接先用本仓库默认的 **8+256 版 `boot.img`** 纯内存开机验证（只是先按 8GB 内存表运行），确认能正常进桌面再调内存。如需开启完整 **12GB 内存**，请直接执行 `git revert 88c8612`，让 `board.toml`、`dts/liuqin.dts`、`MemoryMapLib.c` 三件套同步还原为 12GB 内存表——**切勿手动只改其中一两个文件**，否则会在 DarwinBoot 顶部绿条刚出现时直接重启进 Recovery。若 revert 过程中 `board.toml` 提示冲突，只需把 `owned_memory_size` 从 `"0x100000000"` 改回 `"0x180000000"`，其余保留最新内容即可。
-- **128GB / 512GB 存储**：按实际分区大小修改 `board.toml` 中的 `[userdata]`（`last_lba`）和 `data_gib`。注意保持 `kernel_args` 总长 `< 1020` 字节，并保留 `ir3-debug=noaliastex` 与 `gpu-prime=0`。
-- **合并 `userdata` 分卷（`aa` + `ab`）**：务必使用二进制方式拼接后再刷入：
-  - Windows CMD：`copy /b liuqin-userdata-aa+liuqin-userdata-ab userdata.img`
-  - macOS / Linux：`cat liuqin-userdata-aa liuqin-userdata-ab > userdata.img`
-  - 拼接后执行：`fastboot flash userdata userdata.img`
+- **128GB / 512GB 存储**：通过 `/dev/block/by-name/userdata` 动态查出实际分区几何信息（详见 [GUIDE.md](GUIDE.md)），修改 `board.toml` 中的 `[userdata]`（`last_lba`）和 `data_gib`。注意保持 `kernel_args` 总长 `< 1020` 字节，并保留 `ir3-debug=noaliastex` 与 `gpu-prime=0`。
+- **合并 `userdata` 分卷（`aa` + `ab`）**：下载 `liuqin-userdata-aa` 和 `liuqin-userdata-ab`（产物仅保留 3 天），全部解压到**同一个空文件夹**，先用 `SHA256SUMS.txt` 校验所有 `chunk-*`，再**只按数字顺序**二进制合并 `chunk-*`（切勿混入 `userdata-root.json` 或 `SHA256SUMS.txt`）：
+  - Windows CMD：先 `dir /b chunk-*` 查看全部分块，再执行 `copy /b chunk-00+chunk-01+... userdata.img`（不要在 PowerShell 中直接跑 `copy /b`）
+  - macOS / Linux：`cat chunk-* > userdata.img`
+  - 核对 `userdata.img` 总字节数等于全部 `chunk-*` 之和后，用最新版 **64 位** `fastboot` 执行：`fastboot flash userdata userdata.img`
 
 ### 安全测试与安装
 
-1. **强烈建议先纯内存启动测试**（不写入任何分区，重启即恢复原系统；若测试镜像异常掉进 Recovery，**千万不要点「清除数据」**，直接进 Fastboot 重试即可）：
+1. **强烈建议先纯内存启动测试**（不改写 `boot_a` 分区；若测试镜像异常掉进 Recovery，**千万不要点「清除数据」**，长按 `电源键 + 音量下` 回 Fastboot 重试即可）：
    ```bash
    fastboot --set-active=a
    fastboot boot boot.img
    ```
-2. **首次初始化 APFS 数据卷**：首次启动带 `data-reset=1`，完成后切回 `data-persist=2` 保留数据。**已有数据后切勿再带 `data-reset=1`，否则会直接清空整个 APFS 数据盘。**
-3. **刷入 iPadOS `userdata` 后切勿再启动原厂 HyperOS**：启动原厂安卓会覆盖 `userdata` 分区头部导致 iPadOS 数据盘损坏；如需临时排查或快充，请纯内存启动第三方 Recovery（如 OrangeFox）。
-4. **可选刷入 `boot_a` 实现脱离电脑独立启动**：务必先备份原厂 `boot_a` 并校验 SHA-256，再执行 `fastboot flash boot_a boot.img`。随时刷回备份的 `boot_a.img` 即可恢复 HyperOS。
+2. **APFS 数据卷（`data-persist=2`）**：本仓库默认 CI 已内置 200 GiB 预初始化 Data 种子并绑定 UUID，**全新安装无需也不应加 `data-reset=1`**；仅在明确要清空重来时才用一次性 `data-reset=1` 镜像纯内存跑一次并立刻删除。首次安装请使用同一 commit 的 `boot.img` 与 `userdata`。
+3. **刷入 iPadOS `userdata` 后切勿再启动原厂 HyperOS**：在把 iPadOS `boot.img` 刷入 `boot_a` 之前，`boot_a` 仍是原厂 HyperOS，**任何一次崩溃重启、手动重启或没电插电自动开机都会进安卓并覆盖 `SHNGROOT` 写坏 iPadOS 数据盘**。请每次重启立刻长按音量下拦进 Fastboot；如需临时排障或充电，请纯内存启动第三方 Recovery（如 OrangeFox）。
+4. **测试稳定后建议刷入 `boot_a` 实现脱离电脑独立启动**：先记录当前 HyperOS 完整版本号并备份原厂 `boot_a`（留存 SHA-256），再执行 `fastboot flash boot_a boot.img`，彻底避免误重启回原厂安卓；日后如需回退原厂，刷回 `stock_boot_a.img` 并用 MiFlash 选 **「全部删除（clean all）」** 线刷原厂包即可（会清空 iPadOS 全部数据）。
 
 ### 开发者调试选项（默认关闭，按需开启）
 
@@ -116,6 +118,7 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
 
 ## References / 参考链接
 
+- [从零开始刷机教程与 AI 防翻车规则 (`GUIDE.md`)](GUIDE.md)
 - [UniXNU Documentation](https://unixnu.com/)
 - [Device Porting Record (`porting.toml`)](porting.toml)
 - [Build 73 Verification Report](reports/build73-daily-driver.md)
