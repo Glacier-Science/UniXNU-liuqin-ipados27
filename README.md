@@ -15,16 +15,16 @@ For full hardware inputs and technical records, see [porting.toml](porting.toml)
 | Subsystem | Status | Notes |
 | --- | --- | --- |
 | **UEFI & Standalone Boot** | Verified | `uefi-sheng` (`WaipioPkg`) + `SimpleFbDxe`, Android v4 `boot.img` (161 MiB, fits 192 MiB `boot_a`), boots on HyperOS without vendor DXE blobs |
-| **CPU & Deep Sleep** | Verified | 8-core SMP, `armcpu-edge=1` + `armcpu-self-ipi=1`, **`platform-sleep=1` M2/M3 deep sleep & wake verified on real hardware** |
-| **Storage (UFS 3.1)** | Verified | `ShengUfs` LUN 0, verified OS/SystemOS/App Cryptex + persistent APFS Data (`data-persist=2`; `board.toml` configured for 256 GB SKU `last_lba = 61731834`) |
-| **Display & Backlight** | Verified | 1800×2880 flicker-free GPU presentation (`dpu-scanout=0`, `fb-gpu=1`) + KTZ8866 brightness slider & automatic wake backlight restore |
-| **GPU (Adreno 730)** | Verified | GMU 730.1 + ZAP + Turnip/Metal + 13-level GPU DCVS (`gpu-dcvs=1`) + **`ir3-debug=noaliastex` fixing screen mosaic/artifacts** |
-| **Touch & Buttons** | Verified | Novatek NT36532 dual-cascade multi-touch (`touch-fw=1` Tianma / `touch-fw=0` CSOT) + PMIC power/volume buttons |
-| **Wi-Fi (QCA6490 / WCN6855)** | Verified | PCIe0 + MHI + `ath11k`, **WMM/A-MPDU 64-frame RX BA + REO hash to SW1 ring (~50.9 Mbps real throughput verified)**, 2.4/5 GHz WPA2, 0 drops |
-| **Bluetooth (QCA6490)** | Verified | QCA6490 UART20 (`QcaBluetooth`), BLE & Classic discovery verified |
-| **Audio & Media Playback** | Verified | 4×CS35L41 quad speakers + WCD938x mic (`audio=5`) + `ShengAudio.driver` HAL + **`LiuqinAudioSession.dylib`** (clamps WebKit `preferredIOBufferDuration <= 1024/48000s` on 19.2 MHz timer); **Photos App video+audio & Safari web video+audio (e.g. Douyin) verified smooth** |
+| **CPU & Deep Sleep** | Verified | 8-core SMP, `armcpu-edge=1` + `armcpu-self-ipi=1`, `platform-sleep=1` + `armcpu-psci-idle=1` + `disp-standby=3` + `gpu-ifpc=1` + `wifi-aspm=1`; **real-hardware uninterrupted deep sleep verified (2h45m, 0 false wakeups, standby drain reduced from `8.58%/h` to `~4.7%/h`)** |
+| **Storage (UFS 3.1) & Files** | Verified | `ShengUfs` LUN 0, verified OS/SystemOS/App Cryptex + persistent APFS Data (`data-persist=2`; default 256 GB SKU `last_lba = 61731834`); **Files.app & DocumentPicker crash fixed (#4)** |
+| **Display & Backlight** | Verified | 1800×2880 flicker-free GPU presentation (`dpu-scanout=0`, `fb-gpu=1`) + KTZ8866 brightness slider & automatic wake backlight restore across repeated lock/wake cycles (#1) |
+| **GPU (Adreno 730)** | Verified | GMU 730.1 + ZAP + Turnip/Metal + 13-level GPU DCVS (`gpu-dcvs=1`) + `gpu-ifpc=1` + `gpu-prime=0` (fixes `backboardd` Jetsam/respring, #5) + **`ir3-debug=noaliastex` fixing screen mosaic/artifacts** |
+| **Touch, Stylus & Buttons** | Verified | Novatek NT36532 dual-cascade multi-touch (`touch-fw=1` Tianma / `touch-fw=0` CSOT) + post-wake TDDI reload + **touch-first composite HID descriptor eliminating intermittent touch freeze (#14)** + PMIC power/volume buttons & screenshot; **WGP / Lenovo Xiaoxin stylus verified** (positioning/rotation, pressure, tilt, hover preview, palm rejection, dual side buttons; Xiaomi 2nd Gen pen testing open in #11) |
+| **Wi-Fi (QCA6490 / WCN6855)** | Verified | PCIe0 + MHI + `ath11k`, **WMM/A-MPDU 64-frame RX BA + REO hash (~50.9 Mbps)**, Control Center toggle fixed (#6), **screen-off 30s STA Keepalive + HW Data Filter (`0x3`) + ARP Offload + PCIe ASPM L1** (0 disconnects across deep sleep) |
+| **Bluetooth (QCA6490)** | Verified | QCA6490 UART20 (`QcaBluetooth`), BLE & Classic pairing and audio playback verified (auto audio-route switch on connect is WIP, #13) |
+| **Audio & Media Playback** | Verified | 4×CS35L41 quad speakers + WCD938x mic (`audio=5`) + `ShengAudio.driver` HAL + **`LiuqinAudioSession.dylib`** (clamps WebKit `preferredIOBufferDuration <= 1024/48000s` on 19.2 MHz timer); **Photos App, Voice Memos & Safari web video+audio verified smooth** |
 | **Thermal, Battery & USB** | Verified | SM8475 TSENS thermal pressure + ADSP PMIC GLINK battery telemetry + DWC3 USB OTG (`usbmux` / `pymobiledevice3` live sideload & syslog) |
-| **Known Limitations (WIP)** | In Progress | OpenGL ES (`CAEAGLLayer`) video apps (e.g. VLC, Bilibili mobile) play audio with black video; Files app "Browse" tab crashes in `DesktopServicesPriv`; no hardware VPU2 video decode or ADSP gyro driver yet (use AssistiveTouch Rotate) |
+| **Known Limitations (WIP)** | In Progress | OpenGL ES (`CAEAGLLayer`) apps (e.g. VLC, Bilibili mobile) black video (#3); high-load UI smoothness / 8GB tuning (#12); Bluetooth auto audio-route switch (#13); fast charging above ~8W (#7); cameras (#8); 4:3 viewport in some 3rd-party apps (#10); no VPU2 HW video decode or ADSP gyro yet (use AssistiveTouch Rotate) |
 
 ### Panel Vendor Note (`touch-fw`)
 
@@ -34,16 +34,24 @@ Xiaomi Pad 6 Pro ships with two NT36532 dual-chip cascade LCD panels:
 
 Using the wrong vendor firmware causes left/right half-screen touch inversion; switch `touch-fw=0` or `touch-fw=1` in `board.toml` to match your panel.
 
+### RAM / Storage SKU Adaptation & Troubleshooting (12GB / 128GB / 512GB)
+
+- **12GB + 256GB units**: You can boot this repo's default **8GB + 256GB `boot.img`** directly in RAM first (it will simply use the 8GB memory map initially) to confirm your device boots cleanly. To enable the full **12GB** memory map, run `git revert 88c8612` so all three coupled files (`board.toml`, `dts/liuqin.dts`, and `MemoryMapLib.c`) revert together — **do not manually edit only one of them**, or XNU will reboot right after the DarwinBoot green bar.
+- **128GB / 512GB storage**: Adjust `[userdata]` (`last_lba`) and `data_gib` in `board.toml` to match your partition geometry. Keep `kernel_args` under the 1020-byte UEFI limit and keep `ir3-debug=noaliastex` and `gpu-prime=0`.
+- **Merging split `userdata` artifacts (`aa` + `ab`)**: Always concatenate in binary mode before flashing:
+  - Windows CMD: `copy /b liuqin-userdata-aa+liuqin-userdata-ab userdata.img`
+  - macOS / Linux: `cat liuqin-userdata-aa liuqin-userdata-ab > userdata.img`
+  - Then flash with `fastboot flash userdata userdata.img`.
+
 ### Building & Safe Testing
 
-1. Adjust `[userdata]` (`last_lba`) and `data_gib` in `board.toml` if your tablet is 128 GB or 512 GB (default here is **8 GB + 256 GB**). Keep `kernel_args` under the 1024-byte UEFI limit and keep `ir3-debug=noaliastex`.
-2. **Test non-destructively in RAM first** (never overwrites any partition):
+1. **Always test non-destructively in RAM first** (never overwrites any partition; rebooting returns to HyperOS; if a test build drops into Recovery, do **not** tap Wipe Data — simply reboot to Fastboot):
    ```bash
    fastboot --set-active=a
    fastboot boot boot.img
    ```
-3. **Initialize persistent APFS Data once**: pass `data-reset=1` on the first boot, then boot normally with `data-persist=2`.
-4. **Standalone installation (optional)**: back up stock `boot_a` first and verify its SHA-256 before flashing `fastboot flash boot_a boot.img`.
+2. **Initialize persistent APFS Data once**: pass `data-reset=1` on the first boot, then boot normally with `data-persist=2`.
+3. **Standalone installation (optional)**: back up stock `boot_a` first and verify its SHA-256 before flashing `fastboot flash boot_a boot.img`.
 
 ### Developer Debugging Options (Opt-in)
 
@@ -61,16 +69,16 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
 | 子系统 | 状态 | 说明 |
 | --- | --- | --- |
 | **UEFI 与独立启动** | 已验证 | `uefi-sheng` + Android v4 `boot.img`（161 MiB，可写入 192 MiB `boot_a`），HyperOS 底层直接启动 |
-| **CPU 与深度休眠** | 已验证 | 8 核 SMP，**`platform-sleep=1` M2/M3 深度休眠与亮屏唤醒真机通过** |
-| **UFS 3.1 存储** | 已验证 | `ShengUfs` + APFS 持久化数据卷（`data-persist=2`，默认配置为 256 GB 分区 `last_lba = 61731834`） |
-| **屏幕与背光** | 已验证 | 1800×2880 GPU 合成显示 + KTZ8866 亮度调节 + 唤醒自动恢复背光 |
-| **GPU（Adreno 730）** | 已验证 | Turnip / Metal + 13 档 GPU DCVS + **`ir3-debug=noaliastex` 修复画面花屏/马赛克** |
-| **触控与按键** | 已验证 | NT36532 双级联触控（天马屏 `touch-fw=1` / 华星屏 `touch-fw=0`）+ 电源/音量实体键 |
-| **Wi-Fi（WCN6855）** | 已验证 | `ath11k` + **WMM/A-MPDU 64 帧 RX BA + REO 路由修复，实测吞吐 ~50.9 Mbps**，2.4/5 GHz 稳定不断流 |
-| **蓝牙（QCA6490）** | 已验证 | UART20 `QcaBluetooth`，BLE 与经典蓝牙扫描可用 |
-| **音频与视频播放** | 已验证 | 四扬声器 + 板载麦克风（`audio=5`）+ `ShengAudio.driver` + **`LiuqinAudioSession.dylib`**（将 WebKit `preferredIOBufferDuration` 钳制在 `<= 1024/48000 s`，解决 19.2 MHz 定时器下 RT 超限卡死）；**照片 App 本地视频与 Safari 网页视频（如抖音）均已验证音画同步流畅播放** |
+| **CPU 与深度休眠** | 已验证 | 8 核 SMP，`platform-sleep=1` + `armcpu-psci-idle=1` + `disp-standby=3` + `gpu-ifpc=1` + `wifi-aspm=1`；**实测连续深睡 2h45m 零误唤醒，待机掉电从 `8.58%/h` 降至 `~4.7%/h`** |
+| **UFS 3.1 存储与文件** | 已验证 | `ShengUfs` + APFS 持久化数据卷（`data-persist=2`，默认配置为 256 GB 分区 `last_lba = 61731834`）；**「文件」App 及 DocumentPicker 闪退已修复（#4）** |
+| **屏幕与背光** | 已验证 | 1800×2880 GPU 合成显示 + KTZ8866 亮度调节（多次锁屏唤醒后调节正常，#1）+ 唤醒自动恢复背光 |
+| **GPU（Adreno 730）** | 已验证 | Turnip / Metal + 13 档 GPU DCVS + `gpu-ifpc=1` + `gpu-prime=0`（修复 `backboardd` Jetsam 注销，#5）+ **`ir3-debug=noaliastex` 修复画面花屏/马赛克** |
+| **触控、手写笔与按键** | 已验证 | NT36532 双级联触控（天马屏 `touch-fw=1` / 华星屏 `touch-fw=0`）+ 唤醒自动重载 + **触控优先复合 HID 描述符根治偶发触控假死（#14）** + 电源/音量实体键与截屏；**联想小新 / WGP 协议触控笔已验证**（定位/旋转对齐、压感、悬停预览、倾斜、防误触、双侧键映射；小米原装二代笔共测见 #11） |
+| **Wi-Fi（WCN6855）** | 已验证 | `ath11k` + **WMM/A-MPDU 64 帧 RX BA + REO 路由修复（~50.9 Mbps）**，控制中心连接异常已修（#6），**息屏 30 秒 STA Keepalive + 硬件杂波过滤（`0x3`）+ ARP 卸载 + PCIe ASPM L1**（深睡唤醒零断连） |
+| **蓝牙（QCA6490）** | 已验证 | UART20 `QcaBluetooth`，BLE 与经典蓝牙配对及耳机播放正常（连接后自动切换音频输出待修复，#13） |
+| **音频与视频播放** | 已验证 | 四扬声器 + 板载麦克风（`audio=5`）+ `ShengAudio.driver` + **`LiuqinAudioSession.dylib`**（将 WebKit `preferredIOBufferDuration` 钳制在 `<= 1024/48000 s`，解决 19.2 MHz 定时器下 RT 超限卡死）；**照片 App、语音备忘录与 Safari 网页视频（如抖音）均已验证音画同步流畅播放** |
 | **温控、电池与 USB** | 已验证 | SM8475 温控 + PMIC 电量读取 + USB OTG（支持 `usbmux` / `pymobiledevice3` 侧载 IPA 与实时抓日志） |
-| **已知待修复问题** | 进行中 | VLC / 哔哩哔哩客户端等 OpenGL ES (`CAEAGLLayer`) 视频播放有声音无画面（黑屏）；文件 App“浏览”页在 `DesktopServicesPriv` 闪退；暂未实现 VPU2 硬解与陀螺仪（可用辅助触控旋转屏幕） |
+| **已知待修复问题** | 进行中 | VLC / 哔哩哔哩客户端等 OpenGL ES (`CAEAGLLayer`) 视频黑屏（#3）；高负载流畅度与 8GB 优化（#12）；蓝牙耳机连接不自动切音频（#13）；67W 快充握手限流（#7）；前后摄像头（#8）；部分第三方 App 4:3 上下黑条（#10）；暂未实现 VPU2 硬解与陀螺仪（可用辅助触控旋转屏幕） |
 
 ### 屏幕厂商说明（`touch-fw`）
 
@@ -80,9 +88,18 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
 
 如果左右半屏触控反转，修改 `board.toml` 中的 `touch-fw` 即可。
 
+### 12GB / 其他内存与容量适配及防踩坑
+
+- **12+256 机型**：可以直接先用本仓库默认的 **8+256 版 `boot.img`** 纯内存开机验证（只是先按 8GB 内存表运行），确认能正常进桌面再调内存。如需开启完整 **12GB 内存**，请直接执行 `git revert 88c8612`，让 `board.toml`、`dts/liuqin.dts`、`MemoryMapLib.c` 三件套同步还原为 12GB 内存表——**切勿手动只改其中一两个文件**，否则会在 DarwinBoot 顶部绿条刚出现时直接重启进 Recovery。
+- **128GB / 512GB 存储**：按实际分区大小修改 `board.toml` 中的 `[userdata]`（`last_lba`）和 `data_gib`。注意保持 `kernel_args` 总长 `< 1020` 字节，并保留 `ir3-debug=noaliastex` 与 `gpu-prime=0`。
+- **合并 `userdata` 分卷（`aa` + `ab`）**：务必使用二进制方式拼接后再刷入：
+  - Windows CMD：`copy /b liuqin-userdata-aa+liuqin-userdata-ab userdata.img`
+  - macOS / Linux：`cat liuqin-userdata-aa liuqin-userdata-ab > userdata.img`
+  - 拼接后执行：`fastboot flash userdata userdata.img`
+
 ### 安全测试与安装
 
-1. **强烈建议先纯内存启动测试**（不写入任何分区，重启即恢复原系统）：
+1. **强烈建议先纯内存启动测试**（不写入任何分区，重启即恢复原系统；若测试镜像异常掉进 Recovery，**千万不要点「清除数据」**，直接进 Fastboot 重试即可）：
    ```bash
    fastboot --set-active=a
    fastboot boot boot.img
