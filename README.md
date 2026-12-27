@@ -6,7 +6,7 @@
 
 ## English
 
-**UniXNU Format 2** device repository for **Xiaomi Pad 6 Pro** (`liuqin`, Qualcomm SM8475 / Snapdragon 8+ Gen 1, **8GB + 256GB** default SKU, adaptable to 128GB / 512GB) running **standalone iPadOS 27.0.1 (`24A446`, `arm64e`, `xnu-12377.121.6`)**.
+**UniXNU Format 2** device repository for **Xiaomi Pad 6 Pro** (`liuqin`, Qualcomm SM8475 / Snapdragon 8+ Gen 1, **8GB + 256GB** default SKU, adaptable to **12GB** RAM and **128GB / 512GB** storage) running **standalone iPadOS 27.0.1 (`24A446`, `arm64e`, `xnu-12377.121.6`)**.
 
 For full hardware inputs and technical records, see [porting.toml](porting.toml) and [reports/build73-daily-driver.md](reports/build73-daily-driver.md).
 
@@ -15,7 +15,7 @@ For full hardware inputs and technical records, see [porting.toml](porting.toml)
 | Subsystem | Status | Notes |
 | --- | --- | --- |
 | **UEFI & Standalone Boot** | Verified | `uefi-sheng` (`WaipioPkg`) + `SimpleFbDxe`, Android v4 `boot.img` (161 MiB, fits 192 MiB `boot_a`), boots on HyperOS without vendor DXE blobs |
-| **CPU & Deep Sleep** | Verified | 8-core SMP, `armcpu-edge=1` + `armcpu-self-ipi=1`, `platform-sleep=1` + `armcpu-psci-idle=1` + `disp-standby=3` + `gpu-ifpc=1` + `wifi-aspm=1`; **real-hardware uninterrupted deep sleep verified (2h45m, 0 false wakeups, standby drain reduced from `8.58%/h` to `~4.7%/h`)** |
+| **CPU & Deep Sleep** | Verified | 8-core SMP, `armcpu-edge=1` + `armcpu-self-ipi=1` + `platform-sleep=1` enabled by default; kernel also supports opt-in Phase 3A–3D power-saving boot-args (`armcpu-psci-idle=1`, `disp-standby=3`, `gpu-ifpc=1`, `wifi-aspm=1`; keep total `boot-args < 1020` bytes), verified on hardware for **2h45m uninterrupted deep sleep with 0 false wakeups (standby drain reduced from `8.58%/h` to `~4.7%/h`)** |
 | **Storage (UFS 3.1) & Files** | Verified | `ShengUfs` LUN 0, verified OS/SystemOS/App Cryptex + persistent APFS Data (`data-persist=2`; default 256 GB SKU `last_lba = 61731834`); **Files.app & DocumentPicker crash fixed (#4)** |
 | **Display & Backlight** | Verified | 1800×2880 flicker-free GPU presentation (`dpu-scanout=0`, `fb-gpu=1`) + KTZ8866 brightness slider & automatic wake backlight restore across repeated lock/wake cycles (#1) |
 | **GPU (Adreno 730)** | Verified | GMU 730.1 + ZAP + Turnip/Metal + 13-level GPU DCVS (`gpu-dcvs=1`) + `gpu-ifpc=1` + `gpu-prime=0` (fixes `backboardd` Jetsam/respring, #5) + **`ir3-debug=noaliastex` fixing screen mosaic/artifacts** |
@@ -36,7 +36,7 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
 
 ### RAM / Storage SKU Adaptation & Troubleshooting (12GB / 128GB / 512GB)
 
-- **12GB + 256GB units**: You can boot this repo's default **8GB + 256GB `boot.img`** directly in RAM first (it will simply use the 8GB memory map initially) to confirm your device boots cleanly. To enable the full **12GB** memory map, run `git revert 88c8612` so all three coupled files (`board.toml`, `dts/liuqin.dts`, and `MemoryMapLib.c`) revert together — **do not manually edit only one of them**, or XNU will reboot right after the DarwinBoot green bar.
+- **12GB + 256GB units**: You can boot this repo's default **8GB + 256GB `boot.img`** directly in RAM first (it will simply use the 8GB memory map initially) to confirm your device boots cleanly. To enable the full **12GB** memory map, run `git revert 88c8612` so all three coupled files (`board.toml`, `dts/liuqin.dts`, and `MemoryMapLib.c`) revert together — **do not manually edit only one of them**, or XNU will reboot right after the DarwinBoot green bar. If `board.toml` reports a merge conflict during revert, simply change `owned_memory_size` from `"0x100000000"` back to `"0x180000000"` and keep all other newer lines unchanged.
 - **128GB / 512GB storage**: Adjust `[userdata]` (`last_lba`) and `data_gib` in `board.toml` to match your partition geometry. Keep `kernel_args` under the 1020-byte UEFI limit and keep `ir3-debug=noaliastex` and `gpu-prime=0`.
 - **Merging split `userdata` artifacts (`aa` + `ab`)**: Always concatenate in binary mode before flashing:
   - Windows CMD: `copy /b liuqin-userdata-aa+liuqin-userdata-ab userdata.img`
@@ -50,8 +50,9 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
    fastboot --set-active=a
    fastboot boot boot.img
    ```
-2. **Initialize persistent APFS Data once**: pass `data-reset=1` on the first boot, then boot normally with `data-persist=2`.
-3. **Standalone installation (optional)**: back up stock `boot_a` first and verify its SHA-256 before flashing `fastboot flash boot_a boot.img`.
+2. **Initialize persistent APFS Data once**: pass `data-reset=1` on the first boot, then boot normally with `data-persist=2`. **Never pass `data-reset=1` again once you have data**, as it wipes the entire APFS Data volume.
+3. **Do not boot stock HyperOS after flashing iPadOS `userdata`**: booting Android/HyperOS overwrites the `userdata` partition header and corrupts the iPadOS Data volume. If you need temporary diagnostics or fast charging, RAM-boot a recovery image (e.g. OrangeFox) instead.
+4. **Standalone installation (optional)**: back up stock `boot_a` first and verify its SHA-256 before flashing `fastboot flash boot_a boot.img`.
 
 ### Developer Debugging Options (Opt-in)
 
@@ -62,14 +63,14 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
 
 ## 简体中文
 
-**小米平板 6 Pro**（`liuqin`，骁龙 8+ Gen 1 / SM8475，本仓库默认适配 **8GB + 256GB**，可按需修改 `board.toml` 适配 128GB / 512GB）的 **UniXNU Format 2** 设备仓库，运行独立 **iPadOS 27.0.1 (`24A446`, `arm64e`, `xnu-12377.121.6`)**。
+**小米平板 6 Pro**（`liuqin`，骁龙 8+ Gen 1 / SM8475，本仓库默认适配 **8GB + 256GB**，可按需适配 **12GB** 内存及 **128GB / 512GB** 存储）的 **UniXNU Format 2** 设备仓库，运行独立 **iPadOS 27.0.1 (`24A446`, `arm64e`, `xnu-12377.121.6`)**。
 
 ### 硬件与功能状态（真机实测）
 
 | 子系统 | 状态 | 说明 |
 | --- | --- | --- |
 | **UEFI 与独立启动** | 已验证 | `uefi-sheng` + Android v4 `boot.img`（161 MiB，可写入 192 MiB `boot_a`），HyperOS 底层直接启动 |
-| **CPU 与深度休眠** | 已验证 | 8 核 SMP，`platform-sleep=1` + `armcpu-psci-idle=1` + `disp-standby=3` + `gpu-ifpc=1` + `wifi-aspm=1`；**实测连续深睡 2h45m 零误唤醒，待机掉电从 `8.58%/h` 降至 `~4.7%/h`** |
+| **CPU 与深度休眠** | 已验证 | 8 核 SMP，默认启用 `platform-sleep=1`；内核同时支持按需追加 Phase 3A–3D 省电参数（`armcpu-psci-idle=1`、`disp-standby=3`、`gpu-ifpc=1`、`wifi-aspm=1`，注意 `boot-args` 总长 `< 1020` 字节），**实测连续深睡 2h45m 零误唤醒，待机掉电从 `8.58%/h` 降至 `~4.7%/h`** |
 | **UFS 3.1 存储与文件** | 已验证 | `ShengUfs` + APFS 持久化数据卷（`data-persist=2`，默认配置为 256 GB 分区 `last_lba = 61731834`）；**「文件」App 及 DocumentPicker 闪退已修复（#4）** |
 | **屏幕与背光** | 已验证 | 1800×2880 GPU 合成显示 + KTZ8866 亮度调节（多次锁屏唤醒后调节正常，#1）+ 唤醒自动恢复背光 |
 | **GPU（Adreno 730）** | 已验证 | Turnip / Metal + 13 档 GPU DCVS + `gpu-ifpc=1` + `gpu-prime=0`（修复 `backboardd` Jetsam 注销，#5）+ **`ir3-debug=noaliastex` 修复画面花屏/马赛克** |
@@ -90,7 +91,7 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
 
 ### 12GB / 其他内存与容量适配及防踩坑
 
-- **12+256 机型**：可以直接先用本仓库默认的 **8+256 版 `boot.img`** 纯内存开机验证（只是先按 8GB 内存表运行），确认能正常进桌面再调内存。如需开启完整 **12GB 内存**，请直接执行 `git revert 88c8612`，让 `board.toml`、`dts/liuqin.dts`、`MemoryMapLib.c` 三件套同步还原为 12GB 内存表——**切勿手动只改其中一两个文件**，否则会在 DarwinBoot 顶部绿条刚出现时直接重启进 Recovery。
+- **12+256 机型**：可以直接先用本仓库默认的 **8+256 版 `boot.img`** 纯内存开机验证（只是先按 8GB 内存表运行），确认能正常进桌面再调内存。如需开启完整 **12GB 内存**，请直接执行 `git revert 88c8612`，让 `board.toml`、`dts/liuqin.dts`、`MemoryMapLib.c` 三件套同步还原为 12GB 内存表——**切勿手动只改其中一两个文件**，否则会在 DarwinBoot 顶部绿条刚出现时直接重启进 Recovery。若 revert 过程中 `board.toml` 提示冲突，只需把 `owned_memory_size` 从 `"0x100000000"` 改回 `"0x180000000"`，其余保留最新内容即可。
 - **128GB / 512GB 存储**：按实际分区大小修改 `board.toml` 中的 `[userdata]`（`last_lba`）和 `data_gib`。注意保持 `kernel_args` 总长 `< 1020` 字节，并保留 `ir3-debug=noaliastex` 与 `gpu-prime=0`。
 - **合并 `userdata` 分卷（`aa` + `ab`）**：务必使用二进制方式拼接后再刷入：
   - Windows CMD：`copy /b liuqin-userdata-aa+liuqin-userdata-ab userdata.img`
@@ -104,8 +105,9 @@ Using the wrong vendor firmware causes left/right half-screen touch inversion; s
    fastboot --set-active=a
    fastboot boot boot.img
    ```
-2. **首次初始化 APFS 数据卷**：首次启动带 `data-reset=1`，完成后切回 `data-persist=2` 保留数据。
-3. **可选刷入 `boot_a` 实现脱离电脑独立启动**：务必先备份原厂 `boot_a` 并校验 SHA-256，再执行 `fastboot flash boot_a boot.img`。随时刷回备份的 `boot_a.img` 即可恢复 HyperOS。
+2. **首次初始化 APFS 数据卷**：首次启动带 `data-reset=1`，完成后切回 `data-persist=2` 保留数据。**已有数据后切勿再带 `data-reset=1`，否则会直接清空整个 APFS 数据盘。**
+3. **刷入 iPadOS `userdata` 后切勿再启动原厂 HyperOS**：启动原厂安卓会覆盖 `userdata` 分区头部导致 iPadOS 数据盘损坏；如需临时排查或快充，请纯内存启动第三方 Recovery（如 OrangeFox）。
+4. **可选刷入 `boot_a` 实现脱离电脑独立启动**：务必先备份原厂 `boot_a` 并校验 SHA-256，再执行 `fastboot flash boot_a boot.img`。随时刷回备份的 `boot_a.img` 即可恢复 HyperOS。
 
 ### 开发者调试选项（默认关闭，按需开启）
 
